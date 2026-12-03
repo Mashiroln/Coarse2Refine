@@ -1,0 +1,11 @@
+_target_: navsim.agents.coarse2refine.agent.Coarse2RefineAgent
+_convert_: all
+config:
+  model_name_or_path: c2r
+  variant: ${oc.env:C2R_VARIANT,navtrain}
+  server_urls: ${oc.env:C2R_SERVERS,'http://127.0.0.1:8192/v1'}
+  log_path: ${output_dir}
+trajectory_sampling:
+  _target_: nuplan.planning.simulation.trajectory.trajectory_sampling.TrajectorySampling
+  time_horizon: 4
+  interval_length: 0.5

@@ -1,0 +1,69 @@
+You are an expert driver. Suppose you are driving. Let's complete the following tasks step by step.
+Input:
+- 1 frame of front-view image collected from the ego-vehicle at the present timestep
+Picture 1: <image> the front view of the ego-vehicle
+- Current high-level intent (string): $intent
+- 1.5-second past trajectory(3 steps at 2 Hz): $history
+Each trajectory point format: (x:float, y:float, heading:float)
+Task 1: Coarse Trajectory Planning
+(answer output should be wrapped in <answer>...</answer>)
+Based on the road geometry and intent, plan a naive "Coarse Trajectory" (8 steps at 2 Hz). Assume no dynamic obstacles (e.g., follow lane center, maintain speed).
+Predict 8 trajectory points in [PT, ...] format.
+
+Task 2: Critical Objects and Conditions Detection
+Identify critical objects/conditions that might force a deviation from the Coarse Trajectory. Output "yes" or "no" for every class.
+   Object classes to audit:
+     - nearby_vehicle
+     - conflicting_pedestrian
+     - cyclist
+     - construction
+     - traffic_element
+     - weather_condition
+     - road_hazard
+     - emergency_vehicle
+     - animal
+     - special_vehicle
+     - conflicting_vehicle
+     - door_opening_vehicle
+
+Task 3: Meta-Behaviour Selection
+Assign exactly one category from each list to describe the *Refined* behavior:
+   - speed ∈ { keep, accelerate, decelerate }
+   - command ∈ { straight, yield, left_turn, right_turn, lane_follow, lane_change_left, lane_change_right, reverse }
+
+
+Task 4: Natural Language Explanation
+(thinking output should be wrapped in <thinking>...</thinking>)
+Compose a 100-word concise description explaining the refinement process.
+   - Contrast the Coarse Plan with the environment.
+   - Explain why the Coarse Plan must be adjusted to the Refined Plan based on the visual evidence.
+
+Task 5: Refined Future Trajectory Planning
+(answer output should be wrapped in <answer>...</answer>)
+Based on the reasoning in Task 4, plan the optimal "Refined Future Trajectory" (8 steps at 2 Hz) that accounts for all safety factors.
+Predict 8 trajectory points in [PT, ...] format.
+
+Output format (strict JSON, no extra keys, no markdown codeblock chars(```), no commentary):
+{
+  "coarse_trajectory": "<answer>[PT, ...]</answer>",
+  "critical_objects": {
+    "nearby_vehicle": "yes | no",
+    "conflicting_pedestrian": "yes | no",
+    "cyclist": "yes | no",
+    "construction": "yes | no",
+    "traffic_element": "yes | no",
+    "weather_condition": "yes | no",
+    "road_hazard": "yes | no",
+    "emergency_vehicle": "yes | no",
+    "animal": "yes | no",
+    "special_vehicle": "yes | no",
+    "conflicting_vehicle": "yes | no",
+    "door_opening_vehicle": "yes | no"
+  },
+  "meta_behaviour": {
+    "speed": "keep | accelerate | decelerate | other",
+    "command": "straight | yield | left_turn | right_turn | lane_follow | lane_change_left | lane_change_right | reverse | other"
+  },
+  "explanation": "100-word description of the refinement logic",
+  "future_trajectory": "<answer>[PT, ...]</answer>"
+}

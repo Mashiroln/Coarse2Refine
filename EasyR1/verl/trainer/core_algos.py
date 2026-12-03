@@ -417,7 +417,7 @@ def compute_policy_loss(
     clip_ratio_dual: float,
     tau_positive: float,
     tau_negative: float,
-    loss_type: Literal["default", "gspo", "gspo_token", "cispo", "sapo"],
+    loss_type: Literal["default", "gspo", "gspo_token", "segment_gspo_token", "cispo", "sapo", "segment_sapo"],
     loss_avg_mode: Literal["token", "seq"],
     **kwargs,
 ) -> tuple[torch.Tensor, dict[str, float]]:
@@ -462,11 +462,11 @@ def compute_policy_loss(
 
     """
     negative_approx_kl = log_probs - old_log_probs
-    if loss_type in ["gspo", "gspo_token"]:
+    if loss_type in ["gspo", "gspo_token", "segment_gspo_token"]:
         # compute sequence-level importance ratio
         negative_approx_kl_in_seq = VF.masked_mean(negative_approx_kl, response_mask, dim=-1)
         # combined ratio at token level
-        if loss_type == "gspo_token":
+        if loss_type in ["gspo_token", "segment_gspo_token"]:
             log_importance_ratio = negative_approx_kl_in_seq.detach().unsqueeze(-1) + log_probs - log_probs.detach()
         else:
             log_importance_ratio = negative_approx_kl_in_seq.unsqueeze(-1) * response_mask
@@ -482,8 +482,50 @@ def compute_policy_loss(
 
     # pg metrics
     metrics = {"ppo_kl": -negative_approx_kl}
+    scalar_metrics = {}
     # use negative log probs as an estimator of entropy loss
     metrics["entropy_loss"] = average_loss(-log_probs, response_mask, mode=loss_avg_mode)
+
+    def _segment_weight_metrics(
+        segment_mask: torch.Tensor,
+        segment_weight: torch.Tensor,
+        ratio_for_metrics: torch.Tensor,
+    ) -> None:
+        valid = response_mask.float()
+
+        def _seg_mean(value: torch.Tensor, seg_id: int) -> float:
+            seg = ((segment_mask == seg_id).float() * valid)
+            return ((value * seg).sum() / (seg.sum() + 1e-8)).detach().item()
+
+        ratio_absdev = torch.abs(ratio_for_metrics - 1.0)
+        for seg_id, seg_name in ((0, "coarse"), (1, "exp"), (2, "future")):
+            seg = ((segment_mask == seg_id).float() * valid)
+            scalar_metrics[f"segment_frac_{seg_name}"] = (seg.sum() / (valid.sum() + 1e-8)).detach().item()
+            scalar_metrics[f"segment_ratio_absdev_{seg_name}"] = _seg_mean(ratio_absdev, seg_id)
+            scalar_metrics[f"segment_weight_{seg_name}"] = _seg_mean(segment_weight, seg_id)
+
+        segment_has_answer_pair = kwargs.get("segment_has_answer_pair", None)
+        if segment_has_answer_pair is not None:
+            scalar_metrics["segment_no_answer_pair_frac"] = (
+                1.0 - segment_has_answer_pair.float().mean()
+            ).detach().item()
+
+    def _build_segment_weights() -> tuple[torch.Tensor, torch.Tensor]:
+        segment_mask = kwargs.get("segment_mask", None)
+        weight_coarse = kwargs.get("segment_weight_coarse", 1.0)
+        weight_exp = kwargs.get("segment_weight_exp", 1.0)
+        weight_future = kwargs.get("segment_weight_future", 1.0)
+
+        if segment_mask is None:
+            segment_mask = torch.full_like(ratio, 2, dtype=torch.float)
+
+        segment_weight = torch.where(
+            segment_mask == 0,
+            torch.full_like(ratio, weight_coarse),
+            torch.where(segment_mask == 1, torch.full_like(ratio, weight_exp), torch.full_like(ratio, weight_future)),
+        )
+        segment_weight = segment_weight / (VF.masked_mean(segment_weight, response_mask) + 1e-8)
+        return segment_mask, segment_weight
 
     if loss_type == "cispo":
         final_pg_loss = -advantages * log_probs * clipped_ratio.detach()
@@ -493,6 +535,36 @@ def compute_policy_loss(
         gate_negative = 4.0 / tau_negative * torch.sigmoid(tau_negative * (ratio - 1.0))
         gate_positive = 4.0 / tau_positive * torch.sigmoid(tau_positive * (ratio - 1.0))
         final_pg_loss = -advantages * (positive_token_mask * gate_positive + negative_token_mask * gate_negative)
+    elif loss_type == "segment_sapo":
+        # Segment-Aware SAPO: sigmoid soft gate with two-dimensional tau
+        # Dimension 1 (segment-level): credit-aware regularization based on causal distance to reward
+        # Dimension 2 (advantage sign): negative advantage gradient diffusion correction (from original SAPO)
+        tau_coarse = kwargs.get("tau_coarse", 5.0)
+        tau_exp = kwargs.get("tau_exp", 2.0)
+        tau_future = kwargs.get("tau_future", 1.0)
+        neg_ratio = kwargs.get("neg_ratio", 1.05)
+        segment_mask, segment_weight = _build_segment_weights()
+
+        # Step 1: segment-level base tau
+        tau_base = torch.where(
+            segment_mask == 0,
+            torch.full_like(ratio, tau_coarse),
+            torch.where(segment_mask == 1, torch.full_like(ratio, tau_exp), torch.full_like(ratio, tau_future)),
+        )
+
+        # Step 2: negative advantage gets stricter tau (multiply by neg_ratio)
+        tau = torch.where(advantages < 0, tau_base * neg_ratio, tau_base)
+
+        # sigmoid soft gate: f(r) = (4/tau) * sigma(tau * (r - 1))
+        gate = (4.0 / tau) * torch.sigmoid(tau * (ratio - 1.0))
+
+        final_pg_loss = -advantages * gate * segment_weight
+
+        _segment_weight_metrics(segment_mask, segment_weight, ratio)
+        valid = response_mask.float()
+        for seg_id, seg_name in ((0, "coarse"), (1, "exp"), (2, "future")):
+            seg = ((segment_mask == seg_id).float() * valid)
+            scalar_metrics[f"segment_gate_{seg_name}"] = ((gate * seg).sum() / (seg.sum() + 1e-8)).detach().item()
     else:
         pg_loss = -advantages * ratio  # -ratio * A
         pg_loss2 = -advantages * clipped_ratio  # -clip(ratio, 1-clip_low, 1+clip_high) * A
@@ -503,9 +575,14 @@ def compute_policy_loss(
         clipped_pg_loss_lower = torch.min(clipped_pg_loss_higher, pg_loss3)  # clip if pg_loss > pg_loss3 and adv < 0
         final_pg_loss = torch.where(advantages < 0, clipped_pg_loss_lower, clipped_pg_loss_higher)
         metrics["pg_clipfrac_lower"] = (clipped_pg_loss_higher > pg_loss3).float() * (advantages < 0).float()
+        if loss_type == "segment_gspo_token":
+            segment_mask, segment_weight = _build_segment_weights()
+            final_pg_loss = final_pg_loss * segment_weight
+            _segment_weight_metrics(segment_mask, segment_weight, ratio)
 
     final_pg_loss = average_loss(final_pg_loss, response_mask, mode=loss_avg_mode)
     metrics = {k: VF.masked_mean(v, response_mask).detach().item() for k, v in metrics.items()}
+    metrics.update(scalar_metrics)
     return final_pg_loss, metrics
 
 

@@ -235,6 +235,8 @@ class CuriousVLAClient(BaseModule):
                 use_action_parser=False,
                 parse_action_traj=False,
                 temperature=0.0,
+                trajectory_parser=None,
+                max_tokens=4096,
                 **kwargs):
         llm_messages = convert_to_openai_format(messages, dataset_dir=None)
 
@@ -246,13 +248,15 @@ class CuriousVLAClient(BaseModule):
                 result = client.chat.completions.create(
                     messages=llm_messages,
                     model=self.model_name_or_path,
-                    max_tokens=4096,
+                    max_tokens=max_tokens,
                     temperature=temperature,
                 )
 
                 output_text = result.choices[0].message.content
 
-                if use_action_parser:
+                if trajectory_parser is not None:
+                    parsed_trajectory = trajectory_parser(output_text)
+                elif use_action_parser:
                     parsed_trajectory = parse_waypoints_from_action_output(output_text)
                 elif use_tag is not None:
                     parsed_trajectory = parse_trajectory_string_after_tag(output_text, tag=use_tag)
