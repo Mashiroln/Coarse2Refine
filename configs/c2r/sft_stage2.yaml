@@ -1,0 +1,34 @@
+model_name_or_path: /path/to/c2r_navtrain_sft_stage1
+template: qwen3_vl
+image_max_pixels: 262144
+cutoff_len: 65536
+stage: sft
+do_train: true
+finetuning_type: full
+freeze_vision_tower: false
+freeze_multi_modal_projector: false
+
+dataset_dir: datasets/
+dataset: c2r_navtrain_annotations
+output_dir: /path/to/c2r_navtrain_sft_stage2
+
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 1
+bf16: true
+deepspeed: sft/ds_z2_config.json
+num_train_epochs: 3.0
+learning_rate: 4.0e-5
+optim: adamw_torch
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+weight_decay: 0.05
+max_grad_norm: 1.0
+seed: 42
+
+eval_strategy: steps
+val_size: 0.01
+eval_steps: 100
+logging_steps: 1
+save_steps: 3000
+save_total_limit: 1

@@ -4,7 +4,7 @@ if [[ $# -lt 2 ]]; then
     echo "Usage: $0 {navtrain|simscale} NAVSIM_METRIC_CACHE [Hydra overrides ...]" >&2
     exit 2
 fi
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 case "$1" in
     navtrain|simscale) export C2R_VARIANT="$1" ;;
     *) echo "Unknown checkpoint variant: $1" >&2; exit 2 ;;

@@ -13,5 +13,35 @@
       "user_tag": "human",
       "assistant_tag": "gpt"
     }
+  },
+  "QA_sft_navsim_train_cot_1view_103k_golden": {
+    "file_name": "/path/to/QA_sft_navsim_train_cot_1view_103k_golden.json",
+    "formatting": "sharegpt",
+    "columns": {
+      "messages": "conversations",
+      "images": "image",
+      "system": "system"
+    },
+    "tags": {
+      "role_tag": "from",
+      "content_tag": "value",
+      "user_tag": "human",
+      "assistant_tag": "gpt"
+    }
+  },
+  "c2r_navtrain_annotations": {
+    "file_name": "/path/to/c2r_navtrain_annotations.json",
+    "formatting": "sharegpt",
+    "columns": {
+      "messages": "conversations",
+      "images": "image",
+      "system": "system"
+    },
+    "tags": {
+      "role_tag": "from",
+      "content_tag": "value",
+      "user_tag": "human",
+      "assistant_tag": "gpt"
+    }
   }
 }

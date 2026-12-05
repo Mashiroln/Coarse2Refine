@@ -16,8 +16,8 @@
 
 - [x] [Paper](https://arxiv.org/abs/2612.04922)
 - [x] [RL checkpoints](https://huggingface.co/MashiroLn/Coarse2Refine) and [coarse-to-refined trajectory annotations](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/annotations)
-- [x] [NAVSIM evaluation](scripts/eval_c2r.sh) and [single-machine rollout inference](scripts/rollout.py)
-- [x] [RL training recipes](scripts/train_c2r_rl.sh) and [Ray RPC reward server](navsim_eval/navsim/planning/script/ray_scorer)
+- [x] [NAVSIM evaluation](navsim_eval/scripts/evaluation/run_c2r_pdm_score_evaluation.sh) and [single-machine rollout inference](scripts/rollout.py)
+- [x] [SFT and RL training configurations](configs/c2r) and [Ray RPC reward server](navsim_eval/navsim/planning/script/ray_scorer)
 
 ## Overview
 
@@ -101,48 +101,44 @@ Stage 1 and Stage 2 are shown on successive lines within each method. Final is t
 
 | Model | Backbone | RL checkpoint | Training annotations |
 |:---|:---|:---:|:---:|
-| C2R navtrain | Qwen3-VL-4B | [Hugging Face](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/navtrain) | [103,259 examples](https://huggingface.co/MashiroLn/Coarse2Refine/blob/main/annotations/navtrain.json) |
-| C2R navtrain + SimScale | Qwen3-VL-4B | [Hugging Face](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/simscale) | [204,393 examples](https://huggingface.co/MashiroLn/Coarse2Refine/blob/main/annotations/simscale.json) |
+| C2R navtrain | Qwen3-VL-4B | [Hugging Face](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/navtrain) | [103,259 examples](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/annotations) |
+| C2R navtrain + SimScale | Qwen3-VL-4B | [Hugging Face](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/simscale) | [204,393 examples](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/annotations) |
 
 ## Getting Started
 
-Follow the [environment and NAVSIM data setup](docs/quick_start.md#environment-setup). Download a checkpoint and its annotation JSON from the Model Zoo above. Set `CHECKPOINT` to the local checkpoint directory, `ANNOTATIONS` to the JSON file and `MEDIA_ROOT` to the image root used by its relative paths.
+[Environment setup](docs/quick_start.md#environment-setup) · [Curious-VLA training configurations](configs/curious_vla)
 
-### Inference and evaluation
+### LLaMA-Factory SFT
 
-In the `curious` environment, start one vLLM replica per GPU.
+- [Warmup YAML](configs/c2r/sft_stage1.yaml) · [Curious-VLA golden annotations](https://huggingface.co/MashiroLn/Curious-VLA-dev/blob/main/CuriousVLA_data/QA_sft_navsim_train_cot_1view_103k_golden.json)
+- [Refinement YAML](configs/c2r/sft_stage2.yaml) · [C2R navtrain annotations](https://huggingface.co/MashiroLn/Coarse2Refine/tree/main/annotations)
 
-```bash
-CUDA_VISIBLE_DEVICES=0,1 bash scripts/serve_c2r.sh "$CHECKPOINT" "$MEDIA_ROOT"
-```
+Encode target waypoints in the local SFT copies as `round((waypoint - mean) / std, 2)`. [Navtrain waypoint statistics](navsim_eval/navsim/agents/coarse2refine/navtrain_stats.json)
 
-In a second shell, sample four completions per input. Rerunning the command resumes the same output file.
-
-```bash
-python scripts/rollout.py "$ANNOTATIONS" rollout.jsonl --media-root "$MEDIA_ROOT" --num-servers 2 --samples 4
-```
-
-For NAVSIM evaluation, use the `navsim` environment and the navtest metric cache. Pass the variant matching your checkpoint. The agent decodes `navtrain` outputs using per-waypoint statistics. The joint `simscale` checkpoint outputs metres and radians directly.
+### EasyR1 RL on navtrain
 
 ```bash
-C2R_SERVERS=http://127.0.0.1:8192/v1,http://127.0.0.1:8193/v1 \
-  bash scripts/eval_c2r.sh navtrain "$NAVTEST_CACHE"
+bash configs/c2r/train_rl.sh
 ```
 
-### Reinforcement learning
+Run ADAS with your SFT checkpoint and pass its sample tokens to EasyR1, one per line. [Curious-VLA ADAS](docs/train_grpo.md#adas-inference--filter) · [navtrain tokens](configs/c2r/sample_tokens_navtrain.txt) · [SimScale tokens](configs/c2r/sample_tokens_simscale.txt)
 
-Start the reward server in the `navsim` environment. For joint training, set `CACHE_PATH_NAVTRAIN` for navtrain scenes and `CACHE_PATH_0`, `CACHE_PATH_1`, … for the SimScale splits.
+### Ray RPC reward server
 
 ```bash
 CACHE_PATH="$TRAIN_CACHE" PYTHONPATH=navsim_eval python -m navsim.planning.script.ray_scorer.ray_scorer_rpc_server
 ```
 
-In the `curious` environment, prepare the split using one held-out scene token per line. Supply an SFT checkpoint matching the recipe. The navtrain recipe uses segment-weighted SAPO and the joint SimScale recipe uses GRPO.
+For joint training, set `CACHE_PATH_NAVTRAIN` and the per-split SimScale caches (`CACHE_PATH_0`, `CACHE_PATH_1`, …).
+
+### NAVSIM evaluation
 
 ```bash
-python scripts/prepare_c2r_rl.py "$ANNOTATIONS" validation_tokens.txt rl_data
-bash scripts/train_c2r_rl.sh navtrain "$SFT_CHECKPOINT" rl_data "$MEDIA_ROOT"
+C2R_SERVERS=http://127.0.0.1:8192/v1,http://127.0.0.1:8193/v1 \
+  bash navsim_eval/scripts/evaluation/run_c2r_pdm_score_evaluation.sh navtrain "$NAVTEST_CACHE"
 ```
+
+[Model serving](scripts/serve_c2r.sh) · [Single-machine rollout](scripts/rollout.py)
 
 ## Citation
 
