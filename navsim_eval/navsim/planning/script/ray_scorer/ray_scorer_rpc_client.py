@@ -1,5 +1,3 @@
-"""Tiny client helpers for the Ray scorer UDS RPC protocol (no HTTP)."""
-
 from __future__ import annotations
 
 import asyncio

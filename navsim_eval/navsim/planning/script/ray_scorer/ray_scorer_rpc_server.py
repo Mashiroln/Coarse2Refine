@@ -1,5 +1,3 @@
-"""Ultra-lightweight UDS RPC server for Ray scorer (no HTTP)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,17 +38,12 @@ def _parse_request(payload: Dict[str, Any]) -> Dict[str, Any]:
     trajectories_se2 = payload.get("trajectories_se2")
     verbose = bool(payload.get("verbose", False))
     req_id = payload.get("req_id", None)
-    method = payload.get("method", "score")  # score | score_group | score_with_states
+    method = payload.get("method", "score")
 
     if method not in {"score", "score_group", "score_with_states"}:
         raise ValueError("Unsupported scoring method.")
     if not isinstance(token, str) or not token:
         raise ValueError("missing/invalid token")
-
-    # Backwards compatible protocol:
-    # - single trajectory: {trajectory_se2: [[...], ...]}
-    # - group of trajectories: {trajectories_se2: [ [[...], ...], ... ]}
-    # (legacy key `poses` is still accepted for single trajectory)
 
     if trajectories_se2 is not None and (poses is not None or trajectory_se2 is not None):
         raise ValueError("provide only one of trajectories_se2 or (poses/trajectory_se2)")

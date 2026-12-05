@@ -123,7 +123,6 @@ Repeat **ADAS + GRPO** with the updated checkpoint from each round.
 Tips for resuming:
 - Uncomment `RESUME_FROM` in both scripts and point it to the previous checkpoint
 - Delete `dataloader.pt` in the resume checkpoint directory if the data filter file has changed
-- Reset the `epoch` to allocate more training steps; otherwise the trainer may send `SIGTERM`
 
 ## Next Steps
 

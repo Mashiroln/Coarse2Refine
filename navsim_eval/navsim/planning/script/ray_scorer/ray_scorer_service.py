@@ -1,14 +1,3 @@
-"""Ray-based scorer service (no HTTP).
-
-Process model:
-- Server process creates a named ScorerManager actor which owns a pool of ScorerActor workers.
-- RPC gateway connects to Ray and forwards UDS requests to the manager.
-
-This variant supports optional multi-cache routing:
-- If `CACHE_PATH_0`, `CACHE_PATH_1`, ... are provided, route by token suffix `-00x`.
-- Otherwise, use `CACHE_PATH`.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -53,31 +42,13 @@ def _extract_cache_idx(token: str) -> Optional[int]:
         return None
 
 
-# ---------------------------------------------------------------------------
-# EC (two_frame_extended_comfort) calculation - standalone utility
-# ---------------------------------------------------------------------------
-
 def calculate_two_frame_extended_comfort(
     current_states: np.ndarray,
     prev_states: np.ndarray,
     interval_length_s: float,
     observation_interval_s: float,
 ) -> float:
-    """Compute EC (two_frame_extended_comfort) from ego simulated states.
-
-    This mirrors `SceneAggregator._compute_two_frame_comfort`:
-    - `current_states` and `prev_states` are arrays of ego states for the predicted proposal.
-    - The two frames must be adjacent: observation_interval_s must be in (0, 0.55).
-
-    Args:
-        current_states: Ego simulated states for current frame (N x state_dim).
-        prev_states: Ego simulated states for previous frame (N x state_dim).
-        interval_length_s: Simulation interval length (typically 0.1s).
-        observation_interval_s: Time gap between the two observations (typically 0.5s).
-
-    Returns:
-        EC score in [0, 1].
-    """
+    """Compute EC (two_frame_extended_comfort) from ego simulated states."""
     from navsim.planning.simulation.planner.pdm_planner.scoring.pdm_comfort_metrics import (
         ego_is_two_frame_extended_comfort,
     )
@@ -115,13 +86,11 @@ def _discover_cache_paths() -> Dict[int, str]:
     # Special: navtrain cache (tokens without "-00x" suffix).
     navtrain_path = os.getenv("CACHE_PATH_NAVTRAIN", "") or os.getenv("NAVTRAIN_CACHE_PATH", "")
     if navtrain_path:
-        # Use a negative idx to avoid colliding with simscale round indices.
         paths[-1] = str(navtrain_path)
 
     # Special: navtest cache (tokens without "-00x" suffix, same routing as navtrain).
     navtest_path = os.getenv("CACHE_PATH_NAVTEST", "")
     if navtest_path:
-        # Use -2 for navtest to distinguish from navtrain (-1).
         paths[-2] = str(navtest_path)
 
     # Discover CACHE_PATH_<idx>
@@ -170,7 +139,6 @@ def _collect_runtime_env_vars() -> Dict[str, str]:
 def _ensure_hydra_initialized() -> None:
     if GlobalHydra.instance().is_initialized():
         return
-    # Use a stable, absolute config dir to work both from editable installs and repo checkouts.
     config_dir = Path(__file__).resolve().parents[1] / "config" / "pdm_scoring"
     hydra.initialize_config_dir(config_dir=str(config_dir), version_base=None)
 
@@ -180,9 +148,6 @@ def compose_cfg() -> DictConfig:
     cfg = hydra.compose(config_name="default_run_pdm_score_server")
     cfg.experiment_name = os.getenv("NAVSIM_EXPERIMENT_NAME", "ray_scorer")
 
-    # Keep metric_cache_path consistent for legacy single-cache deployments.
-    # IMPORTANT: do not dereference cfg.metric_cache_path unless necessary, because the Hydra config may contain
-    # env interpolations (e.g., ${oc.env:NAVSIM_EXP_ROOT}) that are not set during import-time smoke tests.
     cache_paths = _discover_cache_paths()
     if cache_paths:
         cfg.metric_cache_path = cache_paths[min(cache_paths.keys())]
@@ -293,8 +258,6 @@ class ScorerActorImpl:
                 "No metric cache path configured. Set CACHE_PATH (single) or CACHE_PATH_0/CACHE_PATH_1/... (multi)."
             )
 
-        # Per-cache backends. For lru/disk we lazily init on first use to reduce startup overhead
-        # (especially important when you assemble multiple cache sources).
         self.metric_cache_loaders: Dict[int, MetricCacheLoader] = {}
         self.metric_cache_getters: Dict[int, Callable[[str], MetricCache]] = {}
         self.preloaded_tokens: Dict[int, int] = {}
@@ -312,8 +275,6 @@ class ScorerActorImpl:
         self._scorer: Optional[PDMScorer] = None
         self._traffic_agents_policy: Optional[AbstractTrafficAgentsPolicy] = None
 
-        # Optional mitigation for extremely long runs that touch many unique tokens.
-        # This is NOT enabled by default; use a small LRU first.
         self._lru_clear_every = int(os.getenv("NAVSIM_LRU_CLEAR_EVERY", "0") or 0)
         self._n_score_calls = 0
 
@@ -714,8 +675,6 @@ class ScorerManagerImpl:
             self._rr += 1
             return actor
 
-        # Default: stable hash routing => repeated requests for the same token hit the same actor,
-        # which improves per-actor LRU hit rate and avoids duplicate loads across actors.
         h = self._stable_hash_u32(str(token))
         return self._actors[h % len(self._actors)]
 
@@ -756,7 +715,6 @@ class ScorerManagerImpl:
         verbose: bool = False,
         req_id: Optional[int] = None,
     ):
-        # Use now_token for scheduling (it dominates cache usage and determines output).
         actor = self._pick_actor(now_token)
         return await actor.score_epdms_with_ec.remote(
             now_token=now_token,

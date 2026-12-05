@@ -167,7 +167,6 @@ def parse_cpr_text_waypoint(output_text: str) -> List[List[float]]:
     if idx != -1:
         target_text = output_text[idx:]
     else:
-        # 容错处理：如果 LLM 幻觉没有生成这句话，为了防止误提取 coarsed trajectory，直接返回空列表跳过此样本
         return result
 
     # 3. 仅对截取后的 target_text 进行坐标提取

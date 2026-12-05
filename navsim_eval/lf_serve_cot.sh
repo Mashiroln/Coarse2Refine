@@ -68,9 +68,3 @@ for i in $(seq 0 $((num_instances-1))); do
 done
 
 wait
-
-# --vllm_maxlen 16384
-# Controls vllm kvcache max tokens (input+output). At current resolution,
-# 1920x1080 after smart resize is about 1248 tokens.
-# Keep prompt length in check, otherwise you may need tensor parallelism to avoid OOM.
-# Can be ignored if you have 80GB VRAM.

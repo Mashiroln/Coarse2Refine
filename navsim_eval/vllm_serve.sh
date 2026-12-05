@@ -10,7 +10,7 @@ conda activate curious
 : "${max_num_seqs:=256}"
 : "${max_num_batched_tokens:=98304}"
 
-: "${min_pixels:=3136}"  # ATTENTION!!! Don't delete!!!
+: "${min_pixels:=3136}"
 : "${max_pixels:=262144}"
 mm_processor_kwargs="{\"min_pixels\": ${min_pixels}, \"max_pixels\": ${max_pixels}}"
 
